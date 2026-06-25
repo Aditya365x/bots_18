@@ -20,7 +20,6 @@ _REGISTRY = {
     "mirage_liquidity_sweep": ("mirage_liquidity_sweep", "MirageLiquiditySweep"),
     "bollinger_breakout":   ("bollinger_breakout", "BollingerBreakout"),
     "order_flow_sniper":    ("order_flow_sniper", "OrderFlowSniper"),
-    "trap_master":          ("trap_master", "TrapMaster"),
     "mlsmc":                ("mlsmc", "MLSMC"),
     "liquidity_shift":      ("liquidity_shift", "LiquidityShift"),
 }

@@ -1,4 +1,4 @@
-# Run all 18 bots as separate containers. They share one image and the .env
+# Run all 17 bots as separate containers. They share one image and the .env
 # (keys + Telegram). Each bot = one service = one process.
 #
 #   docker compose build
@@ -68,9 +68,6 @@ services:
   order_flow_sniper:
     <<: *bot
     environment: { CONFIG: configs/order_flow_sniper.yaml }
-  trap_master:
-    <<: *bot
-    environment: { CONFIG: configs/trap_master.yaml }
   mlsmc:
     <<: *bot
     environment: { CONFIG: configs/mlsmc.yaml }

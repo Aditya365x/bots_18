@@ -36,6 +36,9 @@ class BotConfig:
     use_break_even: bool = True              # move SL to entry after TP1
     tp_split: list[float] = field(default_factory=lambda: [0.34, 0.33, 0.33])  # TP1/2/3 portions
 
+    # --- account-wide risk guard (capital protection; see risk_guard.py) ---
+    risk: dict[str, Any] = field(default_factory=dict)
+
     # --- strategy params (free-form, passed to the strategy) ---
     params: dict[str, Any] = field(default_factory=dict)
 

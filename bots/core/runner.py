@@ -37,13 +37,7 @@ class Runner:
         self.client = BinanceFutures(cfg.api_key, cfg.api_secret, testnet=cfg.testnet,
                                      futures_base_url=cfg.futures_base_url)
         self.strategy = get_strategy(cfg.strategy)(cfg.params)
-        # Trap Master ships its own Part 9 active manager; everyone else uses the
-        # generic resting-bracket manager.
-        if cfg.strategy == "trap_master":
-            from .trap_master_trade_manager import TrapMasterTradeManager
-            self.tm = TrapMasterTradeManager(self.client, cfg, self.notifier)
-        else:
-            self.tm = TradeManager(self.client, cfg, self.notifier)
+        self.tm = TradeManager(self.client, cfg, self.notifier)
         self._last_ts: dict[str, int] = {}
         self._next_fetch: dict[str, float] = {}
         self._interval = _TF_SECONDS.get(cfg.timeframe, 300)

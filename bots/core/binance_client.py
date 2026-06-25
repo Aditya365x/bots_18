@@ -49,8 +49,33 @@ class BinanceFutures:
 
     # ------------------------------------------------------------------ data #
     def get_klines(self, symbol: str, interval: str, limit: int = 600) -> pd.DataFrame:
-        """Return closed candles as a DataFrame indexed by close time (UTC)."""
-        raw = self.client.futures_klines(symbol=symbol, interval=interval, limit=limit)
+        """Return closed candles as a DataFrame indexed by close time (UTC).
+
+        Binance caps a single klines call at 1500 candles (-1130 otherwise), so
+        when more are requested we page backwards with endTime and stitch the
+        chunks together. Strategies like mlsmc need >1500 bars of history.
+        """
+        MAX_PER_CALL = 1500
+        if limit <= MAX_PER_CALL:
+            raw = self.client.futures_klines(symbol=symbol, interval=interval, limit=limit)
+        else:
+            raw = []
+            end_time = None
+            remaining = limit
+            while remaining > 0:
+                chunk_limit = min(remaining, MAX_PER_CALL)
+                kwargs = {"symbol": symbol, "interval": interval, "limit": chunk_limit}
+                if end_time is not None:
+                    kwargs["endTime"] = end_time
+                chunk = self.client.futures_klines(**kwargs)
+                if not chunk:
+                    break
+                raw = chunk + raw
+                remaining -= len(chunk)
+                # next page ends just before the oldest candle we just got
+                end_time = int(chunk[0][0]) - 1
+                if len(chunk) < chunk_limit:
+                    break  # no more history available
         cols = ["open_time", "open", "high", "low", "close", "volume",
                 "close_time", "qav", "trades", "tbav", "tqav", "ignore"]
         df = pd.DataFrame(raw, columns=cols)

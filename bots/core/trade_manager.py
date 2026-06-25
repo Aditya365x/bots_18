@@ -25,6 +25,7 @@ import pandas as pd
 from .binance_client import BinanceFutures
 from .journal import TradeJournal
 from .logger import get_logger
+from .risk_guard import RiskGuard
 from .strategy_base import Signal
 from .telegram import TelegramNotifier
 
@@ -54,7 +55,18 @@ class TradeManager:
         self.cfg = cfg
         self.notifier = notifier
         self.journal = TradeJournal(cfg.name, cfg.strategy)
+        self.guard = RiskGuard(cfg)
         self.state: dict[str, TradeState] = {}
+
+    # ----------------------------------------------------------- equity #
+    def _equity(self) -> float:
+        """Account equity used by the risk guard (simulated in dry-run)."""
+        if self.cfg.dry_run:
+            return 10_000.0
+        try:
+            return self.client.wallet_balance("USDT")
+        except Exception:  # noqa: BLE001 — never let a balance read break trading
+            return 0.0
 
     # ------------------------------------------------------------- helpers #
     def in_position(self, symbol: str) -> bool:
@@ -69,8 +81,13 @@ class TradeManager:
         if risk_dist <= 0:
             return 0.0
         balance = 10_000.0 if self.cfg.dry_run else self.client.wallet_balance("USDT")
-        # absolute $ risk if set, else % of balance
-        risk_amt = self.cfg.risk_usdt if self.cfg.risk_usdt > 0 else balance * (self.cfg.risk_per_trade_pct / 100.0)
+        # absolute $ risk if set, else % of balance — clamped to the account-wide
+        # per-trade ceiling so no single trade can exceed the risk budget.
+        if self.cfg.risk_usdt > 0:
+            risk_amt = self.guard.cap_risk_usdt(self.cfg.risk_usdt, balance)
+        else:
+            capped_pct = self.guard.cap_risk_pct(self.cfg.risk_per_trade_pct)
+            risk_amt = balance * (capped_pct / 100.0)
         # strategies may scale risk per-signal via Signal.meta["risk_mult"] (e.g.
         # Trap Master's quality score). Defaults to 1.0 for every other strategy.
         risk_amt *= max(0.0, float(risk_mult))
@@ -93,6 +110,16 @@ class TradeManager:
         qty = self._size(symbol, entry, sig.sl, risk_mult)
         if qty <= 0:
             log.warning("%s skipped — position size resolved to 0", symbol)
+            return
+
+        # --- account-wide risk guard: capital protection across ALL bots ---
+        equity = self._equity()
+        prospective_risk = qty * abs(entry - sig.sl)
+        ok, reason = self.guard.pretrade_check(symbol, equity, prospective_risk)
+        if not ok:
+            log.warning("%s BLOCKED by risk guard — %s", symbol, reason)
+            if self.guard.should_notify(reason):
+                self.notifier.error(f"🛑 {symbol} entry blocked — {reason}")
             return
 
         st = TradeState(direction=sig.direction, entry=entry, qty=qty,
@@ -126,6 +153,8 @@ class TradeManager:
                 return
 
         self.state[symbol] = st
+        self.guard.on_open(symbol, prospective_risk)
+        self.guard.clear_notify()
         balance = 10_000.0 if self.cfg.dry_run else self.client.wallet_balance("USDT")
         notional = qty * entry
         rr = abs(sig.tp1 - entry) / (abs(entry - sig.sl) or 1e-9)
@@ -252,4 +281,5 @@ class TradeManager:
         self.journal.write("CLOSE", symbol, side=("BUY" if st.direction == 1 else "SELL"),
                            qty=st.qty, entry=st.entry, price=exit_price,
                            pnl_usdt=(round(pnl, 2) if pnl is not None else ""), reason=reason)
+        self.guard.on_close(symbol, pnl, self._equity())
         self.notifier.trade_close(symbol, reason, pnl)

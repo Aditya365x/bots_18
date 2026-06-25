@@ -32,3 +32,17 @@ params:
     - ["NY AM", "0930-1100"]
     - ["NY Lunch", "1200-1300"]
     - ["NY PM", "1330-1600"]
+
+# ===== account-wide risk guard (capital protection — bots/core/risk_guard.py) =====
+# Shared across ALL bots via logs/account_risk_state.<env>.json. Professional
+# defaults; identical for every bot so the whole account respects one budget.
+risk:
+  enabled: true
+  max_risk_per_trade_pct: 1.0     # hard ceiling on % of equity risked per trade
+  daily_loss_limit_pct: 5.0       # halt NEW entries for the UTC day at this account loss
+  max_drawdown_pct: 15.0          # sticky halt below peak equity (manual reset)
+  max_consecutive_losses: 6       # after this many losses in a row...
+  cooldown_minutes: 120           # ...cool down this long before new entries
+  max_concurrent_positions: 6     # account-wide cap on simultaneous open positions
+  max_portfolio_risk_pct: 6.0     # total open risk must stay under this % of equity
+  min_seconds_between_trades: 0   # account-wide trade spacing (0 = off)
