@@ -42,6 +42,9 @@ class Runner:
         self._next_fetch: dict[str, float] = {}
         self._interval = _TF_SECONDS.get(cfg.timeframe, 300)
         self._stop = False
+        # throttle repeated identical error alerts (e.g. transient network blips)
+        self._err_last: dict[str, float] = {}
+        self._err_throttle = 900       # seconds between identical error alerts
 
     def _handle_signal(self, *_):
         self._stop = True
@@ -65,9 +68,19 @@ class Runner:
                     self._process(symbol)
                 except Exception as exc:  # noqa: BLE001 — one symbol must not kill the loop
                     self.log.exception("error processing %s: %s", symbol, exc)
-                    self.notifier.error(f"{symbol}: {exc}")
+                    self._notify_error(symbol, exc)
             self._sleep(self.cfg.poll_seconds)
         self.log.info("Stopped.")
+
+    def _notify_error(self, symbol: str, exc: Exception) -> None:
+        """Send a Telegram error, but throttle identical messages so a flaky
+        network can't spam the channel. The error is always logged in full."""
+        key = f"{symbol}:{type(exc).__name__}"
+        now = time.time()
+        if now - self._err_last.get(key, 0.0) < self._err_throttle:
+            return
+        self._err_last[key] = now
+        self.notifier.error(f"{symbol}: {exc}")
 
     def _process(self, symbol: str) -> None:
         # Manage an open trade on every poll (timely break-even / exit). Live

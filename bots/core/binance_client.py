@@ -16,12 +16,24 @@ import time
 from decimal import Decimal
 
 import pandas as pd
+import requests
 from binance.client import Client
 from binance.exceptions import BinanceAPIException
 
 from .logger import get_logger
 
 log = get_logger("binance")
+
+# Transient network failures worth retrying (NOT BinanceAPIException — a real API
+# error like -1130 should surface immediately, not be retried).
+_RETRY_EXC = (
+    requests.exceptions.Timeout,
+    requests.exceptions.ConnectionError,
+    requests.exceptions.ChunkedEncodingError,
+)
+_REQUEST_TIMEOUT = 20      # seconds (python-binance default is 10)
+_RETRY_TRIES = 3
+_RETRY_BACKOFF = 1.5       # seconds, multiplied by attempt number
 
 _TF_MS = {
     "1m": 60_000, "3m": 180_000, "5m": 300_000, "15m": 900_000,
@@ -35,17 +47,35 @@ class BinanceFutures:
                  futures_base_url: str = ""):
         self.testnet = testnet
         self.futures_base_url = futures_base_url
+        req_params = {"timeout": _REQUEST_TIMEOUT}
         if futures_base_url:
             # Binance Demo Futures (or any custom futures endpoint). We init the
             # client as non-testnet and override only the futures base URL.
-            self.client = Client(api_key, api_secret, testnet=False)
+            self.client = Client(api_key, api_secret, testnet=False, requests_params=req_params)
             self.client.FUTURES_URL = futures_base_url.rstrip("/")
             label = f"DEMO ({futures_base_url})"
         else:
-            self.client = Client(api_key, api_secret, testnet=testnet)
+            self.client = Client(api_key, api_secret, testnet=testnet, requests_params=req_params)
             label = "TESTNET" if testnet else "LIVE"
         self._filters: dict[str, dict] = {}
         log.info("Connected to Binance Futures %s", label)
+
+    # --------------------------------------------------------------- retry #
+    @staticmethod
+    def _retry(fn, *args, **kwargs):
+        """Call fn with retries on transient network errors (timeout/conn reset)."""
+        last_exc = None
+        for attempt in range(1, _RETRY_TRIES + 1):
+            try:
+                return fn(*args, **kwargs)
+            except _RETRY_EXC as exc:
+                last_exc = exc
+                if attempt < _RETRY_TRIES:
+                    sleep = _RETRY_BACKOFF * attempt
+                    log.warning("transient API error (%s) — retry %d/%d in %.1fs",
+                                type(exc).__name__, attempt, _RETRY_TRIES, sleep)
+                    time.sleep(sleep)
+        raise last_exc
 
     # ------------------------------------------------------------------ data #
     def get_klines(self, symbol: str, interval: str, limit: int = 600) -> pd.DataFrame:
@@ -57,7 +87,7 @@ class BinanceFutures:
         """
         MAX_PER_CALL = 1500
         if limit <= MAX_PER_CALL:
-            raw = self.client.futures_klines(symbol=symbol, interval=interval, limit=limit)
+            raw = self._retry(self.client.futures_klines, symbol=symbol, interval=interval, limit=limit)
         else:
             raw = []
             end_time = None
@@ -67,7 +97,7 @@ class BinanceFutures:
                 kwargs = {"symbol": symbol, "interval": interval, "limit": chunk_limit}
                 if end_time is not None:
                     kwargs["endTime"] = end_time
-                chunk = self.client.futures_klines(**kwargs)
+                chunk = self._retry(self.client.futures_klines, **kwargs)
                 if not chunk:
                     break
                 raw = chunk + raw
